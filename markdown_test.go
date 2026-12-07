@@ -78,3 +78,165 @@ func TestScanMarkdownLines(t *testing.T) {
 		t.Errorf("wrld at line/col %d/%d, want 5/7", wrld.LineNumber, wrld.Column)
 	}
 }
+
+// TestScanMarkdownIndentedCodeBlock verifies indented code blocks are
+// skipped only where CommonMark allows them: after a blank line (or another
+// indented line), but not right after prose, where an indented line cannot
+// interrupt a paragraph.
+func TestScanMarkdownIndentedCodeBlock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "post.md")
+	input := "Hello wrld here.\n\n    codde indented block\n    more codde here\n\nProse agian here.\n    wrold continuation\n"
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkFile(path, NewConcurrentDictionary(map[string]struct{}{}))
+	if err != nil {
+		t.Fatalf("checkFile(%s) error: %v", path, err)
+	}
+	words := make([]string, len(got))
+	for i, m := range got {
+		words[i] = m.Word
+	}
+	join := strings.Join(words, "\n")
+
+	// Prose survives, including the indented line right after prose.
+	for _, want := range []string{"Hello", "wrld", "Prose", "agian", "wrold", "continuation"} {
+		if !strings.Contains(join, want) {
+			t.Errorf("prose word %q missing from result:\n%s", want, join)
+		}
+	}
+	// The indented code block after the blank line is skipped.
+	for _, banned := range []string{"codde", "indented", "block", "more"} {
+		if strings.Contains(join, banned) {
+			t.Errorf("indented code not stripped, found %q:\n%s", banned, join)
+		}
+	}
+}
+
+// TestScanMarkdownMultiBacktickCode verifies inline code spans delimited by
+// runs of two or more backticks are stripped whole, including single
+// backticks inside them.
+func TestScanMarkdownMultiBacktickCode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "post.md")
+	input := "Inline ``code `wrld` `` here.\nSingle `codde` span.\nProse wrold here.\n"
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkFile(path, NewConcurrentDictionary(map[string]struct{}{}))
+	if err != nil {
+		t.Fatalf("checkFile(%s) error: %v", path, err)
+	}
+	words := make([]string, len(got))
+	for i, m := range got {
+		words[i] = m.Word
+	}
+	join := strings.Join(words, "\n")
+
+	for _, want := range []string{"Inline", "here", "Single", "span", "Prose", "wrold"} {
+		if !strings.Contains(join, want) {
+			t.Errorf("prose word %q missing from result:\n%s", want, join)
+		}
+	}
+	for _, banned := range []string{"wrld", "code", "codde"} {
+		if strings.Contains(join, banned) {
+			t.Errorf("multi-backtick code not stripped, found %q:\n%s", banned, join)
+		}
+	}
+}
+
+// TestScanMarkdownLinkDestParens verifies link destinations containing
+// balanced parentheses (e.g. Wikipedia URLs) are stripped whole while the
+// link text survives.
+func TestScanMarkdownLinkDestParens(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "post.md")
+	input := "See [link text](https://en.wikipedia.org/wiki/Wrld_(disambiguation)) here.\nProse wrold here.\n"
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkFile(path, NewConcurrentDictionary(map[string]struct{}{}))
+	if err != nil {
+		t.Fatalf("checkFile(%s) error: %v", path, err)
+	}
+	words := make([]string, len(got))
+	for i, m := range got {
+		words[i] = m.Word
+	}
+	join := strings.Join(words, "\n")
+
+	for _, want := range []string{"See", "link", "text", "here", "Prose", "wrold"} {
+		if !strings.Contains(join, want) {
+			t.Errorf("prose word %q missing from result:\n%s", want, join)
+		}
+	}
+	for _, banned := range []string{"Wrld", "wikipedia", "disambiguation", "https", "en", "org", "wiki"} {
+		if strings.Contains(join, banned) {
+			t.Errorf("link destination not stripped, found %q:\n%s", banned, join)
+		}
+	}
+}
+
+// TestScanMarkdownFrontmatterDotDotDot verifies a YAML frontmatter block
+// closed by ... (not just ---) stops being scanned.
+func TestScanMarkdownFrontmatterDotDotDot(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "post.md")
+	input := "---\ntitle: Wrld Post\n...\nHello wrld here.\n"
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkFile(path, NewConcurrentDictionary(map[string]struct{}{}))
+	if err != nil {
+		t.Fatalf("checkFile(%s) error: %v", path, err)
+	}
+	words := make([]string, len(got))
+	for i, m := range got {
+		words[i] = m.Word
+	}
+	join := strings.Join(words, "\n")
+
+	for _, want := range []string{"Hello", "wrld", "here"} {
+		if !strings.Contains(join, want) {
+			t.Errorf("prose word %q missing from result:\n%s", want, join)
+		}
+	}
+	for _, banned := range []string{"title", "Post"} {
+		if strings.Contains(join, banned) {
+			t.Errorf("frontmatter not stripped, found %q:\n%s", banned, join)
+		}
+	}
+}
+
+// TestScanMarkdownFenceTypeMismatch verifies a fence only closes on a fence
+// of the same kind and at least the opening length: a ~~~ line inside a ```
+// block (and vice versa) is block content, not a delimiter.
+func TestScanMarkdownFenceTypeMismatch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "post.md")
+	input := "```go\nfunc wrld() {}\n~~~\nstill codde here\n```\nProse wrold here.\n\n~~~py\ntildefunc wrld() {}\n```\nstill codde here\n~~~\nProse agian here.\n"
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkFile(path, NewConcurrentDictionary(map[string]struct{}{}))
+	if err != nil {
+		t.Fatalf("checkFile(%s) error: %v", path, err)
+	}
+	words := make([]string, len(got))
+	for i, m := range got {
+		words[i] = m.Word
+	}
+	join := strings.Join(words, "\n")
+
+	for _, want := range []string{"Prose", "wrold", "agian", "here"} {
+		if !strings.Contains(join, want) {
+			t.Errorf("prose word %q missing from result:\n%s", want, join)
+		}
+	}
+	for _, banned := range []string{"func", "still", "codde", "tildefunc", "go", "py"} {
+		if strings.Contains(join, banned) {
+			t.Errorf("fenced code not stripped, found %q:\n%s", banned, join)
+		}
+	}
+}
