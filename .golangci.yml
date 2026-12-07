@@ -16,10 +16,8 @@ linters:
         - fmt.Print
         - fmt.Printf
         - fmt.Println
-        # Best-effort: temp-file cleanup after a successful rename is a no-op,
-        # and the overlong-line sink is a diagnostic tap, not a data path.
+        # Best-effort: temp-file cleanup after a successful rename is a no-op.
         - os.Remove
-        - (io.Writer).Write
   exclusions:
     rules:
       # Test helpers use pipes and Chdir where a failed cleanup fails the test

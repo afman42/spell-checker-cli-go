@@ -72,8 +72,11 @@ func (lr *lineReader) setOverlong(w io.Writer) { lr.overlong = w }
 
 // writeSink streams an over-long line's bytes to the installed sink; a no-op
 // when no sink is set (scanForTypos simply discards over-long content).
+// The sink is a diagnostic tap, not a data path: its errors are intentionally
+// ignored (the fixer checks write errors at the rewriteLines level instead).
 func (lr *lineReader) writeSink(frag []byte) {
 	if lr.overlong != nil {
+		//nolint:errcheck // overlong-line sink is best-effort; see above.
 		lr.overlong.Write(frag)
 	}
 }
