@@ -228,22 +228,20 @@ func TestRenderProgressBarStopsOnDone(t *testing.T) {
 	done := make(chan struct{})
 	close(done)
 
-	stderr := captureStderr(t, func() {
-		renderProgressBar(4, &processed, &errored, done)
-	})
+	var buf bytes.Buffer
+	renderProgressBar(4, &processed, &errored, done, &buf)
 	// With the done channel already closed, the select always picks the done
 	// case immediately, which renders the completed state (100% total/total).
-	if !strings.Contains(stderr, "100%") || !strings.Contains(stderr, "4/4 files") {
-		t.Errorf("unexpected progress output: %q", stderr)
+	if !strings.Contains(buf.String(), "100%") || !strings.Contains(buf.String(), "4/4 files") {
+		t.Errorf("unexpected progress output: %q", buf.String())
 	}
 }
 
 func TestPrintProgressBarErroredSuffix(t *testing.T) {
-	stderr := captureStderr(t, func() {
-		printProgressBar(10, 10, 3)
-	})
-	if !strings.Contains(stderr, "(3 errored)") {
-		t.Errorf("expected errored suffix, got %q", stderr)
+	var buf bytes.Buffer
+	printProgressBar(10, 10, 3, &buf)
+	if !strings.Contains(buf.String(), "(3 errored)") {
+		t.Errorf("expected errored suffix, got %q", buf.String())
 	}
 }
 
@@ -329,18 +327,18 @@ func TestRunGitDiffCheckerScansChangedFiles(t *testing.T) {
 func TestReportFixFileVariants(t *testing.T) {
 	res := FixResult{FilePath: "f.txt", Fixes: 2, Skipped: 1}
 
-	out := captureStdout(t, func() { reportFixFile(res, false) })
+	out := captureStdout(t, func() { reportFixFile(res, false, os.Stdout) })
 	if out != "f.txt: fixed 2, skipped 1\n" {
 		t.Errorf("fix mode: got %q", out)
 	}
 
-	out = captureStdout(t, func() { reportFixFile(res, true) })
+	out = captureStdout(t, func() { reportFixFile(res, true, os.Stdout) })
 	if out != "f.txt: would fix 2, skipped 1\n" {
 		t.Errorf("dry-run mode: got %q", out)
 	}
 
 	silent := FixResult{FilePath: "clean.txt"}
-	out = captureStdout(t, func() { reportFixFile(silent, false) })
+	out = captureStdout(t, func() { reportFixFile(silent, false, os.Stdout) })
 	if out != "" {
 		t.Errorf("zero-result should print nothing, got %q", out)
 	}

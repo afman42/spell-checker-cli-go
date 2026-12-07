@@ -382,3 +382,100 @@ func TestRunGitDiffNotInRepoExitCode(t *testing.T) {
 		t.Errorf("git-diff not in repo: got exit %d, want %d (exitError)", code, exitError)
 	}
 }
+
+// TestQuietSuppressesFixSummary verifies --quiet --fix prints nothing: the
+// fixer summary and per-file lines go to the discarded stdout, while the
+// exit code still reports the dry-run typos.
+func TestQuietSuppressesFixSummary(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	typo := writeTempFile(t, "typo.txt", "hello wrld\n")
+
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--dict", dict, "--quiet", "--fix", "--dry-run", filepath.Dir(typo)}, &outBuf, &errBuf)
+	if code != exitTypos {
+		t.Errorf("got exit %d, want %d", code, exitTypos)
+	}
+	if outBuf.Len() != 0 {
+		t.Errorf("quiet --fix printed to stdout: %q", outBuf.String())
+	}
+	if errBuf.Len() != 0 {
+		t.Errorf("quiet --fix printed to stderr: %q", errBuf.String())
+	}
+}
+
+// TestQuietSuppressesHTMLReportNotice verifies --quiet --format html --output
+// prints nothing (neither the "Generating..." line nor the "Successfully
+// generated..." notice) while the report files are still written.
+func TestQuietSuppressesHTMLReportNotice(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	typo := writeTempFile(t, "typo.txt", "hello wrld\n")
+	outDir := filepath.Join(t.TempDir(), "reports")
+
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--dict", dict, "--quiet", "--format", "html", "--output", outDir, filepath.Dir(typo)}, &outBuf, &errBuf)
+	if code != exitTypos {
+		t.Errorf("got exit %d, want %d", code, exitTypos)
+	}
+	if outBuf.Len() != 0 {
+		t.Errorf("quiet html report printed to stdout: %q", outBuf.String())
+	}
+	if errBuf.Len() != 0 {
+		t.Errorf("quiet html report printed to stderr: %q", errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "index.html")); err != nil {
+		t.Errorf("report index.html was not written: %v", err)
+	}
+}
+
+// TestQuietSuppressesReport verifies a plain --quiet scan prints nothing to
+// either stream while the exit code still reports the typos.
+func TestQuietSuppressesReport(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	typo := writeTempFile(t, "typo.txt", "hello wrld\n")
+
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--dict", dict, "--quiet", filepath.Dir(typo)}, &outBuf, &errBuf)
+	if code != exitTypos {
+		t.Errorf("got exit %d, want %d", code, exitTypos)
+	}
+	if outBuf.Len() != 0 {
+		t.Errorf("quiet scan printed to stdout: %q", outBuf.String())
+	}
+	if errBuf.Len() != 0 {
+		t.Errorf("quiet scan printed to stderr: %q", errBuf.String())
+	}
+}
+
+// TestQuietSuppressesUsageError verifies --quiet with no path prints nothing
+// (the usage line goes to the discarded stderr) while still exiting 2.
+func TestQuietSuppressesUsageError(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--dict", dict, "--quiet"}, &outBuf, &errBuf)
+	if code != exitError {
+		t.Errorf("got exit %d, want %d", code, exitError)
+	}
+	if outBuf.Len() != 0 {
+		t.Errorf("quiet usage error printed to stdout: %q", outBuf.String())
+	}
+	if errBuf.Len() != 0 {
+		t.Errorf("quiet usage error printed to stderr: %q", errBuf.String())
+	}
+}
+
+// TestFixSummaryPrintedWithoutQuiet is the control for the quiet tests: the
+// same --fix --dry-run without --quiet must still print its summary.
+func TestFixSummaryPrintedWithoutQuiet(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	typo := writeTempFile(t, "typo.txt", "hello wrld\n")
+
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--dict", dict, "--fix", "--dry-run", filepath.Dir(typo)}, &outBuf, &errBuf)
+	if code != exitTypos {
+		t.Errorf("got exit %d, want %d", code, exitTypos)
+	}
+	if !strings.Contains(outBuf.String(), "Would fix") {
+		t.Errorf("expected fix summary on stdout, got %q", outBuf.String())
+	}
+}

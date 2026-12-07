@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,7 +24,7 @@ func TestRunFixerContinuesPastBadFile(t *testing.T) {
 	dict := map[string]struct{}{"hello": {}, "world": {}}
 	typos := detectTypos(t, good, dict)
 
-	fixed, _, err := runFixer(map[string][]MisspelledWord{bad: typos, good: typos}, false)
+	fixed, _, err := runFixer(map[string][]MisspelledWord{bad: typos, good: typos}, false, io.Discard)
 	if err == nil {
 		t.Fatal("expected error for missing file, got nil")
 	}
@@ -42,7 +43,7 @@ func TestRunFixerJoinsMultipleErrors(t *testing.T) {
 	_, _, err := runFixer(map[string][]MisspelledWord{
 		"nope-a.txt": typos,
 		"nope-b.txt": typos,
-	}, false)
+	}, false, io.Discard)
 	if err == nil {
 		t.Fatal("expected joined error, got nil")
 	}

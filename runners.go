@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,26 +17,27 @@ import (
 // runConcurrentCheckerWithDict is the core scanner using an already-built
 // ConcurrentDictionary, so the BK-tree is constructed only once per run.
 func runConcurrentCheckerWithDict(rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool) (CheckResults, error) {
-	return runConcurrentCheckerWithDictAndContext(context.Background(), rootPath, concurrentDict, excludePatterns, verbose, scanOptions{})
+	return runConcurrentCheckerWithDictAndContext(context.Background(), rootPath, concurrentDict, excludePatterns, verbose, scanOptions{}, os.Stderr)
 }
 
-func runConcurrentCheckerWithDictAndContext(ctx context.Context, rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool, opts scanOptions) (CheckResults, error) {
-	allFiles, err := collectFilesWithContext(ctx, rootPath, excludePatterns, verbose)
+func runConcurrentCheckerWithDictAndContext(ctx context.Context, rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool, opts scanOptions, errW io.Writer) (CheckResults, error) {
+	allFiles, err := collectFilesWithContext(ctx, rootPath, excludePatterns, verbose, errW)
 	if err != nil {
 		return nil, fmt.Errorf("collecting files in %q: %w", rootPath, err)
 	}
-	return runCheckerOnFilesWithContext(ctx, allFiles, concurrentDict, verbose, opts)
+	return runCheckerOnFilesWithContext(ctx, allFiles, concurrentDict, verbose, opts, errW)
 }
 
-func runCheckerOnFilesWithContext(ctx context.Context, files []string, concurrentDict *ConcurrentDictionary, verbose bool, opts scanOptions) (CheckResults, error) {
+func runCheckerOnFilesWithContext(ctx context.Context, files []string, concurrentDict *ConcurrentDictionary, verbose bool, opts scanOptions, errW io.Writer) (CheckResults, error) {
 	_ = verbose // pool progress is terminal-gated, not verbose-gated
-	return runPool(ctx, files, concurrentDict, opts, nil)
+	return runPool(ctx, files, concurrentDict, opts, nil, errW)
 }
 
 // runPool fans files out to NumCPU workers and drains per-file results,
 // aggregating every worker failure with errors.Join while keeping partial
-// results. changedLines is nil for full-file scans.
-func runPool(ctx context.Context, files []string, concurrentDict *ConcurrentDictionary, opts scanOptions, changedLines ChangedLines) (CheckResults, error) {
+// results. changedLines is nil for full-file scans. The progress bar (when
+// stderr is a terminal) writes to errW so --quiet suppresses it.
+func runPool(ctx context.Context, files []string, concurrentDict *ConcurrentDictionary, opts scanOptions, changedLines ChangedLines, errW io.Writer) (CheckResults, error) {
 	if len(files) == 0 {
 		return make(CheckResults), nil
 	}
@@ -85,7 +87,7 @@ func runPool(ctx context.Context, files []string, concurrentDict *ConcurrentDict
 	if showProgress {
 		go func() {
 			defer close(progressExited)
-			renderProgressBar(totalFiles, &processed, &errored, progressDone)
+			renderProgressBar(totalFiles, &processed, &errored, progressDone, errW)
 		}()
 	}
 
@@ -106,7 +108,7 @@ func runPool(ctx context.Context, files []string, concurrentDict *ConcurrentDict
 	close(progressDone)
 	if showProgress {
 		<-progressExited
-		fmt.Fprint(os.Stderr, "\r"+strings.Repeat(" ", 80)+"\r")
+		fmt.Fprint(errW, "\r"+strings.Repeat(" ", 80)+"\r")
 	}
 
 	// Surface every worker failure, not just the first. Successful files are
@@ -122,21 +124,21 @@ func runPool(ctx context.Context, files []string, concurrentDict *ConcurrentDict
 // filtered by the same exclude + binary rules as a directory walk so ignored
 // or binary files are still skipped. Runs the same worker pool as the walk.
 func runGitDiffChecker(ref string, rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool) (CheckResults, error) {
-	return runGitDiffCheckerWithContext(context.Background(), ref, rootPath, concurrentDict, excludePatterns, verbose, scanOptions{})
+	return runGitDiffCheckerWithContext(context.Background(), ref, rootPath, concurrentDict, excludePatterns, verbose, scanOptions{}, os.Stderr)
 }
 
-func runGitDiffCheckerWithContext(ctx context.Context, ref string, rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool, opts scanOptions) (CheckResults, error) {
-	files, err := filterDiffFiles(ctx, ref, rootPath, excludePatterns, verbose)
+func runGitDiffCheckerWithContext(ctx context.Context, ref string, rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool, opts scanOptions, errW io.Writer) (CheckResults, error) {
+	files, err := filterDiffFiles(ctx, ref, rootPath, excludePatterns, verbose, errW)
 	if err != nil {
 		return nil, err
 	}
-	return runCheckerOnFilesWithContext(ctx, files, concurrentDict, verbose, opts)
+	return runCheckerOnFilesWithContext(ctx, files, concurrentDict, verbose, opts, errW)
 }
 
 // filterDiffFiles resolves the git-diff file list for ref, scopes it to
 // rootPath, and drops excluded/binary files with the same rules as a
 // directory walk. Shared by the full-file and hunk-scoped runners.
-func filterDiffFiles(ctx context.Context, ref, rootPath string, excludePatterns []string, verbose bool) ([]string, error) {
+func filterDiffFiles(ctx context.Context, ref, rootPath string, excludePatterns []string, verbose bool, errW io.Writer) ([]string, error) {
 	raw, err := gitDiffFilesWithContext(ctx, ref)
 	if err != nil {
 		return nil, fmt.Errorf("resolving git-diff files: %w", err)
@@ -161,25 +163,25 @@ func filterDiffFiles(ctx context.Context, ref, rootPath string, excludePatterns 
 		default:
 		}
 		gate, err := classifyFile(p, patterns)
-		if logGate(os.Stderr, gate, p, err, verbose) {
+		if logGate(errW, gate, p, err, verbose) {
 			files = append(files, p)
 		}
 	}
 	if verbose {
-		fmt.Fprintf(os.Stderr, "git-diff: %d file(s) to check\n", len(files))
+		fmt.Fprintf(errW, "git-diff: %d file(s) to check\n", len(files))
 	}
 	return files, nil
 }
 
-func runGitDiffCheckerWithHunks(ctx context.Context, ref string, rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool, changedLines ChangedLines, opts scanOptions) (CheckResults, error) {
-	files, err := filterDiffFiles(ctx, ref, rootPath, excludePatterns, verbose)
+func runGitDiffCheckerWithHunks(ctx context.Context, ref string, rootPath string, concurrentDict *ConcurrentDictionary, excludePatterns []string, verbose bool, changedLines ChangedLines, opts scanOptions, errW io.Writer) (CheckResults, error) {
+	files, err := filterDiffFiles(ctx, ref, rootPath, excludePatterns, verbose, errW)
 	if err != nil {
 		return nil, err
 	}
-	return runCheckerOnFilesWithHunks(ctx, files, concurrentDict, verbose, changedLines, opts)
+	return runCheckerOnFilesWithHunks(ctx, files, concurrentDict, verbose, changedLines, opts, errW)
 }
 
-func runCheckerOnFilesWithHunks(ctx context.Context, files []string, concurrentDict *ConcurrentDictionary, verbose bool, changedLines ChangedLines, opts scanOptions) (CheckResults, error) {
+func runCheckerOnFilesWithHunks(ctx context.Context, files []string, concurrentDict *ConcurrentDictionary, verbose bool, changedLines ChangedLines, opts scanOptions, errW io.Writer) (CheckResults, error) {
 	if len(files) == 0 {
 		return make(CheckResults), nil
 	}
@@ -189,7 +191,7 @@ func runCheckerOnFilesWithHunks(ctx context.Context, files []string, concurrentD
 			if _, ok := changedLines[f]; ok {
 				filtered = append(filtered, f)
 			} else if verbose {
-				fmt.Fprintf(os.Stderr, "Skipping file with no changed lines: %s\n", f)
+				fmt.Fprintf(errW, "Skipping file with no changed lines: %s\n", f)
 			}
 		}
 		files = filtered
@@ -197,16 +199,16 @@ func runCheckerOnFilesWithHunks(ctx context.Context, files []string, concurrentD
 			return make(CheckResults), nil
 		}
 	}
-	return runPool(ctx, files, concurrentDict, opts, changedLines)
+	return runPool(ctx, files, concurrentDict, opts, changedLines, errW)
 }
 
 // collectFiles walks rootPath and returns a list of file paths that should be
 // checked (excludes, binary files, and directories are filtered out).
 func collectFiles(rootPath string, excludePatterns []string, verbose bool) ([]string, error) {
-	return collectFilesWithContext(context.Background(), rootPath, excludePatterns, verbose)
+	return collectFilesWithContext(context.Background(), rootPath, excludePatterns, verbose, os.Stderr)
 }
 
-func collectFilesWithContext(ctx context.Context, rootPath string, excludePatterns []string, verbose bool) ([]string, error) {
+func collectFilesWithContext(ctx context.Context, rootPath string, excludePatterns []string, verbose bool, errW io.Writer) ([]string, error) {
 	files := []string{}
 	patterns := mergeDefaultExcludes(excludePatterns)
 	err := filepath.Walk(rootPath, func(path string, info os.FileInfo, err error) error {
@@ -223,19 +225,19 @@ func collectFilesWithContext(ctx context.Context, rootPath string, excludePatter
 			if path == rootPath {
 				return fmt.Errorf("walking %q: %w", rootPath, err)
 			}
-			fmt.Fprintf(os.Stderr, "Error accessing path %q (skipping): %v\n", path, err)
+			fmt.Fprintf(errW, "Error accessing path %q (skipping): %v\n", path, err)
 			return nil
 		}
 
 		if info.IsDir() {
 			exclude, err := shouldExclude(path, patterns)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error checking exclude pattern on directory %q: %v\n", path, err)
+				fmt.Fprintf(errW, "Error checking exclude pattern on directory %q: %v\n", path, err)
 				return nil
 			}
 			if exclude {
 				if verbose {
-					fmt.Fprintf(os.Stderr, "Skipping excluded directory: %s\n", path)
+					fmt.Fprintf(errW, "Skipping excluded directory: %s\n", path)
 				}
 				return filepath.SkipDir
 			}
@@ -243,7 +245,7 @@ func collectFilesWithContext(ctx context.Context, rootPath string, excludePatter
 		}
 
 		gate, err := classifyFile(path, patterns)
-		if logGate(os.Stderr, gate, path, err, verbose) {
+		if logGate(errW, gate, path, err, verbose) {
 			files = append(files, path)
 		}
 		return nil
@@ -251,8 +253,8 @@ func collectFilesWithContext(ctx context.Context, rootPath string, excludePatter
 	return files, err
 }
 
-// renderProgressBar prints a live progress bar to stderr until all files are done.
-func renderProgressBar(total int, processed, errored *atomic.Int64, done <-chan struct{}) {
+// renderProgressBar prints a live progress bar to w until all files are done.
+func renderProgressBar(total int, processed, errored *atomic.Int64, done <-chan struct{}, w io.Writer) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -260,18 +262,18 @@ func renderProgressBar(total int, processed, errored *atomic.Int64, done <-chan 
 		case <-ticker.C:
 			p := int(processed.Load())
 			if p >= total {
-				printProgressBar(total, total, int(errored.Load()))
+				printProgressBar(total, total, int(errored.Load()), w)
 				return
 			}
-			printProgressBar(p, total, int(errored.Load()))
+			printProgressBar(p, total, int(errored.Load()), w)
 		case <-done:
-			printProgressBar(total, total, int(errored.Load()))
+			printProgressBar(total, total, int(errored.Load()), w)
 			return
 		}
 	}
 }
 
-func printProgressBar(current, total, errored int) {
+func printProgressBar(current, total, errored int, w io.Writer) {
 	const barWidth = 30
 	percent := float64(current) / float64(total) * 100
 	filled := int(float64(barWidth) * float64(current) / float64(total))
@@ -283,7 +285,7 @@ func printProgressBar(current, total, errored int) {
 	if errored > 0 {
 		errSuffix = fmt.Sprintf(" (%d errored)", errored)
 	}
-	fmt.Fprintf(os.Stderr, "\r  %3.0f%% |%s| %d/%d files%s", percent, bar, current, total, errSuffix)
+	fmt.Fprintf(w, "\r  %3.0f%% |%s| %d/%d files%s", percent, bar, current, total, errSuffix)
 }
 
 func isStderrTerminal() bool {

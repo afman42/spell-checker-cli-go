@@ -31,14 +31,15 @@ type fixKey struct {
 // runFixer applies the top suggestion for each typo across all flagged files.
 // When dryRun is true, nothing is written; the function only reports what it
 // would change. Files are rewritten using a temp-file + rename so a failure
-// never leaves a half-written file.
+// never leaves a half-written file. Progress and summary lines go to out so
+// --quiet (which passes io.Discard) suppresses them.
 //
 // Returns the total number of fixed and skipped typos so callers (e.g. main)
 // can decide an exit code: a real fix that leaves skipped typos behind still
 // counts as "typos remain" and should fail CI.
-func runFixer(results CheckResults, dryRun bool) (totalFixed, totalSkipped int, err error) {
+func runFixer(results CheckResults, dryRun bool, out io.Writer) (totalFixed, totalSkipped int, err error) {
 	if len(results) == 0 {
-		fmt.Println("No typos to fix.")
+		fmt.Fprintln(out, "No typos to fix.")
 		return 0, 0, nil
 	}
 
@@ -57,7 +58,7 @@ func runFixer(results CheckResults, dryRun bool) (totalFixed, totalSkipped int, 
 		if res.Fixes > 0 {
 			filesChanged++
 		}
-		reportFixFile(res, dryRun)
+		reportFixFile(res, dryRun, out)
 	}
 	if len(errs) > 0 {
 		return totalFixed, totalSkipped, errors.Join(errs...)
@@ -67,15 +68,15 @@ func runFixer(results CheckResults, dryRun bool) (totalFixed, totalSkipped int, 
 	if dryRun {
 		verb = "Would fix"
 	}
-	fmt.Printf("\n%s %d typo(s) across %d file(s).", verb, totalFixed, filesChanged)
+	fmt.Fprintf(out, "\n%s %d typo(s) across %d file(s).", verb, totalFixed, filesChanged)
 	if totalSkipped > 0 {
-		fmt.Printf(" %d typo(s) had no suggestion and were left unchanged.", totalSkipped)
+		fmt.Fprintf(out, " %d typo(s) had no suggestion and were left unchanged.", totalSkipped)
 	}
-	fmt.Println()
+	fmt.Fprintln(out)
 	return totalFixed, totalSkipped, nil
 }
 
-func reportFixFile(res FixResult, dryRun bool) {
+func reportFixFile(res FixResult, dryRun bool, out io.Writer) {
 	if res.Fixes == 0 && res.Skipped == 0 {
 		return
 	}
@@ -83,7 +84,7 @@ func reportFixFile(res FixResult, dryRun bool) {
 	if dryRun {
 		prefix = "would fix"
 	}
-	fmt.Printf("%s: %s %d, skipped %d\n", res.FilePath, prefix, res.Fixes, res.Skipped)
+	fmt.Fprintf(out, "%s: %s %d, skipped %d\n", res.FilePath, prefix, res.Fixes, res.Skipped)
 }
 
 // buildFixRepl maps each typo's (line, column) to its top suggestion, counting

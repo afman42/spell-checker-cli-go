@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,7 +206,7 @@ func TestGenerateMultiFileHTMLReport(t *testing.T) {
 		"b.txt": {{Word: "eror", LineNumber: 2, Column: 1, Suggestions: []string{"error"}}},
 	}
 
-	if err := generateMultiFileHTMLReport(dir, results); err != nil {
+	if err := generateMultiFileHTMLReport(dir, results, io.Discard); err != nil {
 		t.Fatalf("generateMultiFileHTMLReport error: %v", err)
 	}
 
@@ -258,7 +259,7 @@ func TestGenerateMultiFileHTMLReportCollision(t *testing.T) {
 		"src_main.go": {{Word: "helo", LineNumber: 3, Column: 1, Suggestions: []string{"hello"}}},
 	}
 
-	if err := generateMultiFileHTMLReport(dir, results); err != nil {
+	if err := generateMultiFileHTMLReport(dir, results, io.Discard); err != nil {
 		t.Fatalf("generateMultiFileHTMLReport error: %v", err)
 	}
 
@@ -327,7 +328,7 @@ func TestRelLink(t *testing.T) {
 // TestGenerateMultiFileHTMLReportEmpty verifies the index reports no typos cleanly.
 func TestGenerateMultiFileHTMLReportEmpty(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "reports")
-	if err := generateMultiFileHTMLReport(dir, map[string][]MisspelledWord{}); err != nil {
+	if err := generateMultiFileHTMLReport(dir, map[string][]MisspelledWord{}, io.Discard); err != nil {
 		t.Fatalf("error: %v", err)
 	}
 	index, err := os.ReadFile(filepath.Join(dir, "index.html"))

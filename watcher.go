@@ -17,7 +17,7 @@ const debouncePeriod = 200 * time.Millisecond
 func runWatcherWithContext(ctx context.Context, rootPath string, dictionary map[string]struct{}, excludePatterns []string, outW, errW io.Writer) error {
 	concurrentDict := NewConcurrentDictionary(dictionary)
 	fmt.Fprintln(outW, "Performing initial scan...")
-	allTypos, err := runConcurrentCheckerWithDictAndContext(ctx, rootPath, concurrentDict, excludePatterns, false, scanOptions{})
+	allTypos, err := runConcurrentCheckerWithDictAndContext(ctx, rootPath, concurrentDict, excludePatterns, false, scanOptions{}, errW)
 	if err != nil {
 		return fmt.Errorf("initial scan failed: %w", err)
 	}
@@ -168,7 +168,7 @@ func debounceAndProcessWithContext(ctx context.Context, eventCh <-chan string, d
 			case path, ok := <-eventCh:
 				if !ok {
 					if len(pending) > 0 {
-						processBatch(pending, dict, out)
+						processBatch(pending, dict, out, errW)
 					}
 					return
 				}
@@ -180,7 +180,7 @@ func debounceAndProcessWithContext(ctx context.Context, eventCh <-chan string, d
 		select {
 		case <-ctx.Done():
 			if len(pending) > 0 {
-				processBatch(pending, dict, out)
+				processBatch(pending, dict, out, errW)
 			}
 			if timer != nil {
 				timer.Stop()
@@ -189,7 +189,7 @@ func debounceAndProcessWithContext(ctx context.Context, eventCh <-chan string, d
 		case path, ok := <-eventCh:
 			if !ok {
 				if len(pending) > 0 {
-					processBatch(pending, dict, out)
+					processBatch(pending, dict, out, errW)
 				}
 				if timer != nil {
 					timer.Stop()
@@ -199,14 +199,14 @@ func debounceAndProcessWithContext(ctx context.Context, eventCh <-chan string, d
 			pending[path] = struct{}{}
 			resetTimer()
 		case <-timer.C:
-			processBatch(pending, dict, out)
+			processBatch(pending, dict, out, errW)
 			pending = make(map[string]struct{})
 			timer = nil
 		}
 	}
 }
 
-func processBatch(files map[string]struct{}, dict *ConcurrentDictionary, out io.Writer) {
+func processBatch(files map[string]struct{}, dict *ConcurrentDictionary, out io.Writer, errW io.Writer) {
 	timestamp := time.Now().Format("15:04:05")
 	// Sort paths for deterministic batch output.
 	paths := make([]string, 0, len(files))
@@ -217,7 +217,7 @@ func processBatch(files map[string]struct{}, dict *ConcurrentDictionary, out io.
 	for _, path := range paths {
 		typos, err := checkFile(path, dict)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[%s] Error checking %s: %v\n", timestamp, path, err)
+			fmt.Fprintf(errW, "[%s] Error checking %s: %v\n", timestamp, path, err)
 			continue
 		}
 		if len(typos) == 0 {

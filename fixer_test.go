@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,7 +128,7 @@ func TestFixFilePreservesMode(t *testing.T) {
 
 // TestRunFixerEmpty verifies a no-typo run is a clean no-op.
 func TestRunFixerEmpty(t *testing.T) {
-	fixed, skipped, err := runFixer(map[string][]MisspelledWord{}, false)
+	fixed, skipped, err := runFixer(map[string][]MisspelledWord{}, false, io.Discard)
 	if err != nil {
 		t.Errorf("expected nil error for empty results, got %v", err)
 	}
@@ -149,7 +150,7 @@ func TestRunFixerReturnsCounts(t *testing.T) {
 	dict := map[string]struct{}{"hello": {}, "world": {}, "completely": {}, "different": {}}
 	typos := detectTypos(t, pathA, dict)
 
-	fixed, skipped, err := runFixer(map[string][]MisspelledWord{pathA: typos}, false)
+	fixed, skipped, err := runFixer(map[string][]MisspelledWord{pathA: typos}, false, io.Discard)
 	if err != nil {
 		t.Fatalf("runFixer: %v", err)
 	}

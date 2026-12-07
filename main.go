@@ -302,7 +302,7 @@ func runWithContext(ctx context.Context, args []string, outW, errW io.Writer) in
 	}
 
 	if len(positionals) < 1 {
-		fmt.Println("Usage: spellchecker [flags] <file_or_directory>")
+		fmt.Fprintln(errW, "Usage: spellchecker [flags] <file_or_directory>")
 		return exitError
 	}
 
@@ -312,9 +312,9 @@ func runWithContext(ctx context.Context, args []string, outW, errW io.Writer) in
 	// merged with --exclude and built-in excludes before scanning. The cwd file
 	// always applies; when the target is a directory, its own .spellignore is
 	// loaded too so a scanned tree can carry its exclusions.
-	cfg.Exclude = append(cfg.Exclude, loadSpellignore(".")...)
+	cfg.Exclude = append(cfg.Exclude, loadSpellignore(".", errW)...)
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
-		cfg.Exclude = append(cfg.Exclude, loadSpellignore(path)...)
+		cfg.Exclude = append(cfg.Exclude, loadSpellignore(path, errW)...)
 	}
 
 	// Validate the merged exclude list once, up front: a single invalid glob
@@ -354,7 +354,7 @@ func runWithContext(ctx context.Context, args []string, outW, errW io.Writer) in
 	allTypos, stdinData, checkErr := scan.results, scan.stdinData, scan.checkErr
 	// --- Fix mode: rewrite typos in place instead of producing a report ---
 	if cfg.Fix {
-		return applyFixes(cfg, path, stdinData, allTypos, checkErr, errW)
+		return applyFixes(cfg, path, stdinData, allTypos, checkErr, outW, errW)
 	}
 
 	if emitReport(cfg, allTypos, checkErr, outW, errW) {
@@ -448,12 +448,12 @@ func dispatchScan(ctx context.Context, cfg *Config, path string, dictionary map[
 				return scanOutcome{fatal: true}
 			}
 			changedLines := parseChangedLines(hunks)
-			allTypos, checkErr = runGitDiffCheckerWithHunks(ctx, cfg.GitDiff, path, concurrentDict, cfg.Exclude, cfg.Verbose, changedLines, scanOpts)
+			allTypos, checkErr = runGitDiffCheckerWithHunks(ctx, cfg.GitDiff, path, concurrentDict, cfg.Exclude, cfg.Verbose, changedLines, scanOpts, errW)
 		} else {
-			allTypos, checkErr = runGitDiffCheckerWithContext(ctx, cfg.GitDiff, path, concurrentDict, cfg.Exclude, cfg.Verbose, scanOpts)
+			allTypos, checkErr = runGitDiffCheckerWithContext(ctx, cfg.GitDiff, path, concurrentDict, cfg.Exclude, cfg.Verbose, scanOpts, errW)
 		}
 	} else {
-		allTypos, checkErr = runConcurrentCheckerWithDictAndContext(ctx, path, concurrentDict, cfg.Exclude, cfg.Verbose, scanOpts)
+		allTypos, checkErr = runConcurrentCheckerWithDictAndContext(ctx, path, concurrentDict, cfg.Exclude, cfg.Verbose, scanOpts, errW)
 	}
 	if checkErr != nil {
 		if errors.Is(checkErr, context.Canceled) {
@@ -480,8 +480,9 @@ func dispatchScan(ctx context.Context, cfg *Config, path string, dictionary map[
 
 // applyFixes is the --fix terminal branch: it rewrites typos in place (or
 // previews with --dry-run) and returns the exit code. Skipped typos and
-// partial scan failures keep CI red.
-func applyFixes(cfg *Config, path string, stdinData []byte, allTypos CheckResults, checkErr error, errW io.Writer) int {
+// partial scan failures keep CI red. Fix summaries go to out so --quiet
+// suppresses them; errors go to errW.
+func applyFixes(cfg *Config, path string, stdinData []byte, allTypos CheckResults, checkErr error, outW, errW io.Writer) int {
 	var skipped int
 	var err error
 	if path == "-" {
@@ -492,7 +493,7 @@ func applyFixes(cfg *Config, path string, stdinData []byte, allTypos CheckResult
 			return exitError
 		}
 	} else {
-		_, skipped, err = runFixer(allTypos, cfg.DryRun)
+		_, skipped, err = runFixer(allTypos, cfg.DryRun, outW)
 	}
 	if err != nil {
 		fmt.Fprintf(errW, "Error fixing files: %v\n", err)
@@ -551,7 +552,7 @@ func emitReport(cfg *Config, allTypos CheckResults, checkErr error, outW, errW i
 
 	if isMultiFileDir {
 		fmt.Fprintf(outW, "Generating multi-file HTML report in directory: %s\n", cfg.Output)
-		if err := generateMultiFileHTMLReport(cfg.Output, allTypos); err != nil {
+		if err := generateMultiFileHTMLReport(cfg.Output, allTypos, outW); err != nil {
 			fmt.Fprintf(errW, "Error generating multi-file report: %v\n", err)
 			return true
 		}

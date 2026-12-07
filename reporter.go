@@ -68,7 +68,9 @@ type fileEntry struct {
 // --- Multi-file HTML report generator ---
 
 // generateMultiFileHTMLReport creates a directory with an index.html and separate reports.
-func generateMultiFileHTMLReport(outputDir string, results CheckResults) error {
+// The completion notice goes to out so --quiet (which passes io.Discard)
+// suppresses it.
+func generateMultiFileHTMLReport(outputDir string, results CheckResults, out io.Writer) error {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return fmt.Errorf("could not create output directory %q: %w", outputDir, err)
 	}
@@ -115,7 +117,7 @@ func generateMultiFileHTMLReport(outputDir string, results CheckResults) error {
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	fmt.Printf("Successfully generated %d report files in %s\n", len(entries)+1, outputDir)
+	fmt.Fprintf(out, "Successfully generated %d report files in %s\n", len(entries)+1, outputDir)
 	return nil
 }
 
