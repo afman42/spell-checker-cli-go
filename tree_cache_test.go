@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -52,5 +53,32 @@ func TestBKTreeCacheRoundTrip(t *testing.T) {
 	}
 	if _, err := readBKTreeCacheAt(bad); err == nil {
 		t.Error("expected error decoding corrupt cache file")
+	}
+}
+
+// TestBKTreeCacheNodeLimit verifies decode counts total nodes, not just
+// input bytes: with the budget lowered below the tree's node count, a
+// small (few hundred bytes) cache is rejected.
+func TestBKTreeCacheNodeLimit(t *testing.T) {
+	dict := map[string]struct{}{
+		"world": {}, "whorl": {}, "wald": {}, "word": {}, "hello": {}, "worn": {},
+	}
+	orig := NewBKTree(dict)
+	path := filepath.Join(t.TempDir(), "bktree.gob")
+	if err := writeBKTreeCacheAt(path, orig); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	// Sanity: the full budget decodes it.
+	if _, err := readBKTreeCacheAt(path); err != nil {
+		t.Fatalf("read with full budget: %v", err)
+	}
+
+	oldLimit := maxTreeCacheNodes
+	maxTreeCacheNodes = 2
+	defer func() { maxTreeCacheNodes = oldLimit }()
+	if _, err := readBKTreeCacheAt(path); err == nil {
+		t.Error("expected decode to fail with a 2-node budget, got nil error")
+	} else if !errors.Is(err, ErrImplausibleTreeCacheStructure) {
+		t.Errorf("expected ErrImplausibleTreeCacheStructure, got %v", err)
 	}
 }

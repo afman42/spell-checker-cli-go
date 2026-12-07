@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/gob"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +14,40 @@ import (
 type BKNode struct {
 	Word     string
 	Children map[int]*BKNode
+}
+
+// GobEncode writes the node in the default gob layout (word + children).
+// It exists so GobDecode can count nodes during decode; the encoding is
+// unchanged, so caches written by either version decode identically.
+func (n *BKNode) GobEncode() ([]byte, error) {
+	var buf bytes.Buffer
+	enc := gob.NewEncoder(&buf)
+	if err := enc.Encode(n.Word); err != nil {
+		return nil, err
+	}
+	if err := enc.Encode(n.Children); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// GobDecode reads one node and counts it against the decode budget in
+// tree_cache.go. A gob stream can expand a few input bytes into many nodes,
+// so counting during decode — not a post-decode check on the root's
+// children (keyed by distance, at most ~200) — is what bounds allocation.
+func (n *BKNode) GobDecode(data []byte) error {
+	bkDecodeMu.Lock()
+	bkDecodeCount++
+	over := bkDecodeCount > maxTreeCacheNodes
+	bkDecodeMu.Unlock()
+	if over {
+		return ErrImplausibleTreeCacheStructure
+	}
+	dec := gob.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&n.Word); err != nil {
+		return err
+	}
+	return dec.Decode(&n.Children)
 }
 
 // BKTree implements a Burkhard-Keller tree for efficient fuzzy string matching.

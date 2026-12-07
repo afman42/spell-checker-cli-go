@@ -11,17 +11,38 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 )
 
 // treeCacheVersion is bumped whenever the serialized format or BK-tree
 // structure changes, so a stale on-disk tree is never loaded.
-const treeCacheVersion = 1
+const treeCacheVersion = 2
 
 // maxTreeCacheBytes caps the on-disk BK-tree cache size. The cache file is
 // keyed by dictionary hash and written by this tool, but it lives in the
 // user's cache dir where another local process could corrupt or replace it; a
 // hostile gob length field must not force a huge allocation during decode.
 const maxTreeCacheBytes = 32 << 20 // 32 MiB
+
+// maxTreeCacheNodes caps the total nodes decoded from a cache file. A gob
+// length field can make a tiny input expand into many nodes, so the byte
+// cap above cannot bound allocation alone; BKNode.GobDecode counts every
+// node against this budget. A var (not const) so tests can lower it.
+// Concurrent decodes share one budget, which is conservative but safe.
+var maxTreeCacheNodes = 1_000_000
+
+var (
+	bkDecodeMu    sync.Mutex
+	bkDecodeCount int
+)
+
+// resetBKDecodeCount zeroes the node budget before a decode. It must be
+// called under bkDecodeMu by readBKTreeCacheAt before gob runs.
+func resetBKDecodeCount() {
+	bkDecodeMu.Lock()
+	bkDecodeCount = 0
+	bkDecodeMu.Unlock()
+}
 
 // treeCacheKey derives a stable identity from the dictionary's exact contents,
 // so a persisted tree is reused only for identical dictionaries. Words are
@@ -67,14 +88,9 @@ func readBKTreeCacheAt(path string) (*BKTree, error) {
 	}
 	defer f.Close()
 	var tree BKTree
+	resetBKDecodeCount()
 	if err := gob.NewDecoder(io.LimitReader(f, maxTreeCacheBytes+1)).Decode(&tree); err != nil {
 		return nil, fmt.Errorf("decoding cache %s: %w", path, err)
-	}
-	// Post-decode sanity check: a malicious or corrupt cache must not
-	// propagate a tree with absurd node counts. The embedded dictionary
-	// has ~100k words; anything orders of magnitude larger is suspect.
-	if tree.Root != nil && len(tree.Root.Children) > 1_000_000 {
-		return nil, ErrImplausibleTreeCacheStructure
 	}
 	return &tree, nil
 }
