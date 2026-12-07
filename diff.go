@@ -55,28 +55,31 @@ func gitDiffFilesWithContext(ctx context.Context, ref string) ([]string, error) 
 	if err := validateGitRef(ref); err != nil {
 		return nil, err
 	}
+	// -c core.quotePath=false + -z: with the default quotePath, git
+	// C-quotes non-ASCII paths ("caf\303\251.md"), which os.Stat then
+	// fails to find, silently dropping the file from the scan. -z
+	// NUL-terminates each name so filenames with spaces also survive,
+	// and names are never quoted at all.
 	var args []string
 	if ref == "staged" {
-		args = []string{"diff", "--cached", "--name-only", "--diff-filter=ACMR"}
+		args = []string{"-c", "core.quotePath=false", "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"}
 	} else {
-		args = []string{"diff", "--name-only", ref, "--diff-filter=ACMR"}
+		args = []string{"-c", "core.quotePath=false", "diff", "--name-only", "-z", ref, "--diff-filter=ACMR"}
 	}
 	out, err := runGit(ctx, "git diff", args...)
 	if err != nil {
 		return nil, err
 	}
-	trimmed := strings.TrimSpace(out)
-	if trimmed == "" {
+	if strings.Trim(out, "\x00 \t\r\n") == "" {
 		return []string{}, nil
 	}
 	files := []string{}
-	for _, line := range strings.Split(trimmed, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	for _, name := range strings.Split(out, "\x00") {
+		if name == "" {
 			continue
 		}
-		if _, err := os.Stat(line); err == nil {
-			files = append(files, line)
+		if _, err := os.Stat(name); err == nil {
+			files = append(files, name)
 		}
 	}
 	return files, nil
@@ -129,11 +132,14 @@ func gitDiffHunks(ctx context.Context, ref string) (string, error) {
 	if err := validateGitRef(ref); err != nil {
 		return "", err
 	}
+	// Same quoting fix as gitDiffFilesWithContext: without it the
+	// "+++ b/..." header carries the C-quoted name, so parseChangedLines
+	// keys the file under the wrong name and its lines are never matched.
 	var args []string
 	if ref == "staged" {
-		args = []string{"diff", "--cached", "--unified=0"}
+		args = []string{"-c", "core.quotePath=false", "diff", "--cached", "--unified=0"}
 	} else {
-		args = []string{"diff", "--unified=0", ref}
+		args = []string{"-c", "core.quotePath=false", "diff", "--unified=0", ref}
 	}
 	return runGit(ctx, "git diff hunks", args...)
 }

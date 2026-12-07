@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -105,5 +109,68 @@ func TestParseChangedLinesDefaultCount(t *testing.T) {
 	want := ChangedLines{"d.txt": {6: {}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("default count: got %v, want %v", got, want)
+	}
+}
+
+// TestGitDiffNonASCIIFilename verifies --git-diff does not silently drop
+// files git would C-quote (non-ASCII names under the default
+// core.quotePath): gitDiffFilesWithContext must return the real name and
+// gitDiffHunks must key its changed lines under it.
+func TestGitDiffNonASCIIFilename(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	ctx := context.Background()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	name := "café.md"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("hello world\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".")
+	run("commit", "-qm", "init")
+	// Modify the file (add a line) so HEAD has a diff.
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("hello world\nhello wrld\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// gitDiffFilesWithContext runs git in the process cwd, so run it with
+	// the fixture repo as the working directory.
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := gitDiffFilesWithContext(ctx, "HEAD")
+	if err != nil {
+		t.Fatalf("gitDiffFilesWithContext: %v", err)
+	}
+	if len(files) != 1 || files[0] != name {
+		t.Errorf("gitDiffFilesWithContext = %q, want [%q]", files, name)
+	}
+
+	hunks, err := gitDiffHunks(ctx, "HEAD")
+	if err != nil {
+		t.Fatalf("gitDiffHunks: %v", err)
+	}
+	changed := parseChangedLines(hunks)
+	if _, ok := changed[name]; !ok {
+		t.Errorf("parseChangedLines(hunks) keys = %v, want key %q (hunks:\n%s)", changed, name, hunks)
+	} else if _, ok := changed[name][2]; !ok {
+		t.Errorf("changed lines for %q = %v, want line 2 present", name, changed[name])
 	}
 }
