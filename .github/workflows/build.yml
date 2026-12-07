@@ -158,33 +158,80 @@ jobs:
         run: mkdir -p ./tmp/
 
       - name: Test CLI - Scan directory with default settings
-        continue-on-error: true
-        run: ./bin/linux_amd64/spellchecker --output "./tmp/scan-a-directory-with-default-settings.txt" ./test/
+        run: |
+          set +e
+          ./bin/linux_amd64/spellchecker --output "./tmp/scan-a-directory-with-default-settings.txt" ./test/
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit 1 (typos in ./test fixture), got $code"
+            exit 1
+          fi
+          grep -q "wondefrul" ./tmp/scan-a-directory-with-default-settings.txt
 
       - name: Test CLI - Scan a single file
-        continue-on-error: true
-        run: ./bin/linux_amd64/spellchecker --output "./tmp/scan-a-single-file.txt" ./test/index.md
+        run: |
+          set +e
+          ./bin/linux_amd64/spellchecker --output "./tmp/scan-a-single-file.txt" ./test/index.md
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit 1 (typos in ./test/index.md), got $code"
+            exit 1
+          fi
+          grep -q "wondefrul" ./tmp/scan-a-single-file.txt
 
       - name: Test CLI - Scan with exclusions and verbose output
-        continue-on-error: true
-        run: ./bin/linux_amd64/spellchecker --exclude "*.pdf,*.tmp,bin/" --output "./tmp/scan-with-exclusions-and-verbose-output.txt" --verbose ./test/
+        run: |
+          set +e
+          ./bin/linux_amd64/spellchecker --exclude "*.pdf,*.tmp,bin/" --output "./tmp/scan-with-exclusions-and-verbose-output.txt" --verbose ./test/
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit 1 (typos in ./test fixture), got $code"
+            exit 1
+          fi
+          grep -q "wondefrul" ./tmp/scan-with-exclusions-and-verbose-output.txt
 
       - name: Test CLI - Use a personal dictionary
-        continue-on-error: true
         run: |
           printf "Qopper\nFluxCapacitor\n# This is a comment\nbigcorp-api\nGregor\nSamsa\n" > .project-words.txt
+          set +e
           ./bin/linux_amd64/spellchecker --personal-dict ".project-words.txt" --output "./tmp/use-a-personal-dictionary-to-allow-specific-jargon.txt" ./test/index.md
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit 1 (typos in ./test/index.md), got $code"
+            exit 1
+          fi
+          grep -q "wondefrul" ./tmp/use-a-personal-dictionary-to-allow-specific-jargon.txt
 
       - name: Test CLI - Generate single HTML report
-        continue-on-error: true
-        run: ./bin/linux_amd64/spellchecker --exclude "*.pdf,*.tmp,bin/" --output "./tmp/generate-a-single-HTML-report-file.html" ./test/
+        run: |
+          set +e
+          ./bin/linux_amd64/spellchecker --exclude "*.pdf,*.tmp,bin/" --output "./tmp/generate-a-single-HTML-report-file.html" ./test/
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit 1 (typos in ./test fixture), got $code"
+            exit 1
+          fi
+          grep -q "wondefrul" ./tmp/generate-a-single-HTML-report-file.html
 
       - name: Test CLI - Multi-file HTML reports
-        continue-on-error: true
-        run: ./bin/linux_amd64/spellchecker --format html --output "./tmp/multi-file-html-reports/" ./test/
+        run: |
+          set +e
+          ./bin/linux_amd64/spellchecker --format html --output "./tmp/multi-file-html-reports/" ./test/
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit 1 (typos in ./test fixture), got $code"
+            exit 1
+          fi
+          test -s ./tmp/multi-file-html-reports/index.html
+          grep -q "wondefrul" ./tmp/multi-file-html-reports/test/index.md.html
 
       - name: Test CLI - Config file functionality
-        continue-on-error: true
         run: |
           cat > spellchecker.yaml << 'EOF'
           exclude:
@@ -195,10 +242,18 @@ jobs:
           format: "html"
           output: "./tmp/spellcheck-reports/"
           EOF
+          set +e
           ./bin/linux_amd64/spellchecker --verbose ./test/
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit 1 (typos in ./test fixture), got $code"
+            exit 1
+          fi
+          test -s ./tmp/spellcheck-reports/index.html
+          grep -q "wondefrul" ./tmp/spellcheck-reports/test/index.md.html
 
       - name: Test CLI - Stdin functionality
-        continue-on-error: true
         run: |
           # The config-file step above left spellchecker.yaml in the workspace;
           # its format:html/output keys would hijack this stdin run. Remove it
