@@ -87,7 +87,13 @@ func loadPersonalDictionary(path string, dictionary map[string]struct{}) (int, e
 
 	count := 0
 	scanner := bufio.NewScanner(file)
+	// The default scanner token cap is 64 KiB: one longer line would fail
+	// the whole run. Allow up to 1 MiB per line (matching maxLineLen for
+	// scanned files) and name the offending line in the error.
+	scanner.Buffer(make([]byte, 64*1024), 1<<20)
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		word := strings.TrimSpace(scanner.Text())
 		// Ignore empty lines or comments
 		if word != "" && !strings.HasPrefix(word, "#") {
@@ -97,7 +103,7 @@ func loadPersonalDictionary(path string, dictionary map[string]struct{}) (int, e
 	}
 
 	if err := scanner.Err(); err != nil {
-		return 0, fmt.Errorf("reading personal dictionary: %w", err)
+		return 0, fmt.Errorf("reading personal dictionary line %d: %w", lineNo+1, err)
 	}
 
 	return count, nil

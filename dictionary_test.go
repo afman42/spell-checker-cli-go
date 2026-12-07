@@ -199,3 +199,46 @@ func TestLoadPersonalDictionaryCommentsOnly(t *testing.T) {
 		t.Errorf("expected dictionary unchanged (size 1), got %d", len(dict))
 	}
 }
+
+// TestLoadPersonalDictionaryLongLine verifies a personal-dictionary line
+// longer than the old 64 KiB scanner cap (100 KiB here) loads fine instead
+// of failing the whole run.
+func TestLoadPersonalDictionaryLongLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "personal.txt")
+	longWord := strings.Repeat("a", 100*1024)
+	content := "hello\n" + longWord + "\nworld\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dict := map[string]struct{}{}
+	count, err := loadPersonalDictionary(path, dict)
+	if err != nil {
+		t.Fatalf("loadPersonalDictionary: %v", err)
+	}
+	if count != 3 {
+		t.Errorf("count = %d, want 3", count)
+	}
+	if _, ok := dict[longWord]; !ok {
+		t.Error("100 KiB word was not loaded into the dictionary")
+	}
+}
+
+// TestLoadPersonalDictionaryTooLongLine verifies a line over the 1 MiB cap
+// fails with an error naming the line number.
+func TestLoadPersonalDictionaryTooLongLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "personal.txt")
+	content := "hello\n" + strings.Repeat("b", 2*1024*1024) + "\nworld\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dict := map[string]struct{}{}
+	_, err := loadPersonalDictionary(path, dict)
+	if err == nil {
+		t.Fatal("expected an error for a >1 MiB line, got nil")
+	}
+	if !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("error should name line 2, got %v", err)
+	}
+}
