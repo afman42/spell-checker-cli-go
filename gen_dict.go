@@ -68,25 +68,45 @@ func run() error {
 	}
 	sort.Strings(words)
 
-	out, err := os.Create("dictionary.txt.zst")
+	// Write to a temp file in the same directory and rename it over the
+	// target, so a crash or write error mid-stream never leaves a partial
+	// dictionary.txt.zst behind. (gen_dict.go is a standalone //go:build
+	// ignore program, so it cannot reuse writeFileAtomic from fixer.go;
+	// this is the same temp + fsync + rename pattern, inlined.)
+	tmp, err := os.CreateTemp(".", ".dictionary.txt.zst-*")
 	if err != nil {
-		return fmt.Errorf("creating dictionary.txt.zst: %w", err)
+		return fmt.Errorf("creating temp file: %w", err)
 	}
-	defer out.Close()
-	zw, err := zstd.NewWriter(out, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op if rename succeeds
+	zw, err := zstd.NewWriter(tmp, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
 	if err != nil {
+		tmp.Close()
 		return fmt.Errorf("creating zstd writer: %w", err)
 	}
 	// No deferred backup close: the explicit checked Close below flushes.
 
 	for _, w := range words {
 		if _, err := io.WriteString(zw, w+"\n"); err != nil {
+			zw.Close()
+			tmp.Close()
 			return fmt.Errorf("writing word %q: %w", w, err)
 		}
 	}
 
 	if err := zw.Close(); err != nil {
+		tmp.Close()
 		return fmt.Errorf("closing zstd writer: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("syncing temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("closing temp file: %w", err)
+	}
+	if err := os.Rename(tmpName, "dictionary.txt.zst"); err != nil {
+		return fmt.Errorf("renaming temp file to dictionary.txt.zst: %w", err)
 	}
 
 	fmt.Printf("wrote dictionary.txt.zst: %d unique words\n", len(words))
