@@ -104,7 +104,10 @@ func buildFixRepl(typos []MisspelledWord, res *FixResult) map[fixKey]string {
 
 // fixFile rewrites a single file, replacing each typo with its top suggestion.
 // It re-tokenizes line by line (using the same word regex as the checker) so
-// replacements stay correct regardless of multibyte/rune column math.
+// replacements stay correct regardless of multibyte/rune column math. The
+// rewrite streams straight into the replacement temp file (or io.Discard for
+// dry-run), so memory stays bounded by one line no matter the file size;
+// when nothing is fixable the file is left untouched.
 func fixFile(path string, typos []MisspelledWord, dryRun bool) (FixResult, error) {
 	res := FixResult{FilePath: path}
 	repl := buildFixRepl(typos, &res)
@@ -113,22 +116,32 @@ func fixFile(path string, typos []MisspelledWord, dryRun bool) (FixResult, error
 		return res, fmt.Errorf("could not open %q: %w", path, err)
 	}
 	defer in.Close()
+	if len(repl) == 0 {
+		// No fixable typo: res.Fixes would stay 0, so leave the file
+		// untouched (same outcome as before, without a pointless rewrite).
+		return res, nil
+	}
 
-	var out strings.Builder
 	// Iterate with the same lineReader and maxLineLen as scanForTypos so the
 	// fixer re-tokenizes exactly the lines the checker flagged, keeping line
 	// numbers aligned. Over-long lines (which the checker skips) are streamed
-	// into out verbatim so the rebuilt file is byte-identical.
+	// into the output verbatim so the rebuilt file is byte-identical.
 	lr := newLineReader(in, maxLineLen)
-	lr.setOverlong(&out)
-	if err := rewriteLines(lr, &out, repl, &res); err != nil {
-		return res, fmt.Errorf("fixing %q: %w", path, err)
+	rewrite := func(w io.Writer) error {
+		lr.setOverlong(w)
+		return rewriteLines(lr, w, repl, &res)
 	}
-
-	if dryRun || res.Fixes == 0 {
+	if dryRun {
+		// Count fixes without writing anything; the output is discarded.
+		if err := rewrite(io.Discard); err != nil {
+			return res, fmt.Errorf("fixing %q: %w", path, err)
+		}
 		return res, nil
 	}
-	return res, writeFileAtomic(path, out.String(), true)
+	if err := writeFileAtomicStream(path, true, rewrite); err != nil {
+		return res, fmt.Errorf("fixing %q: %w", path, err)
+	}
+	return res, nil
 }
 
 // fixStdin applies the top suggestion for each typo in piped stdin and writes
@@ -154,7 +167,9 @@ func fixStdin(r io.Reader, typos []MisspelledWord) (fixed, skipped int, err erro
 // by fixFile and fixStdin so the rebuild rules cannot drift: lines are
 // re-tokenized with the same regex, over-long lines arrive via lr's overlong
 // sink, and trailing newlines are preserved only where the source had them.
-func rewriteLines(lr *lineReader, out *strings.Builder, repl map[fixKey]string, res *FixResult) error {
+// Write errors are returned so a failed temp-file write aborts the fix
+// instead of silently producing a truncated file.
+func rewriteLines(lr *lineReader, out io.Writer, repl map[fixKey]string, res *FixResult) error {
 	for {
 		line, lineNumber, err := lr.Next()
 		if errors.Is(err, io.EOF) {
@@ -169,9 +184,13 @@ func rewriteLines(lr *lineReader, out *strings.Builder, repl map[fixKey]string, 
 		// must not gain one.
 		hadNL := strings.HasSuffix(line, "\n")
 		line = strings.TrimSuffix(line, "\n")
-		out.WriteString(replaceLine(line, lineNumber, repl, res))
+		if _, err := io.WriteString(out, replaceLine(line, lineNumber, repl, res)); err != nil {
+			return err
+		}
 		if hadNL {
-			out.WriteByte('\n')
+			if _, err := out.Write([]byte{'\n'}); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -227,6 +246,18 @@ func matchCase(typo, suggestion string) string {
 // skipping the chmod. After a successful rename the parent directory is
 // fsynced best-effort so the rename itself is durable.
 func writeFileAtomic(path, content string, preserveMode bool) error {
+	return writeFileAtomicStream(path, preserveMode, func(w io.Writer) error {
+		_, err := io.WriteString(w, content)
+		return err
+	})
+}
+
+// writeFileAtomicStream is writeFileAtomic for content produced incrementally:
+// write fills a temp file in the target's directory, which is then fsynced,
+// closed, and renamed over path with the same durability guarantees —
+// without ever holding the whole content in memory. write's error is
+// returned unwrapped so the caller can add its own context.
+func writeFileAtomicStream(path string, preserveMode bool, write func(w io.Writer) error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".spellfix-*")
 	if err != nil {
@@ -234,9 +265,9 @@ func writeFileAtomic(path, content string, preserveMode bool) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName) // no-op if rename succeeds
-	if _, err := io.WriteString(tmp, content); err != nil {
+	if err := write(tmp); err != nil {
 		tmp.Close()
-		return fmt.Errorf("writing temp file for %q: %w", path, err)
+		return err
 	}
 	// Durability: flush the temp file's data to disk before swapping it in.
 	// Without this, a crash after rename can leave the target file empty

@@ -380,3 +380,89 @@ func TestFixFilePreservesMissingTrailingNewline(t *testing.T) {
 		t.Errorf("trailing newline added: got %q, want %q", string(got), "hello world")
 	}
 }
+
+// TestFixFileStreamsLargeFile verifies the fixer streams instead of buffering
+// the whole file: a multi-MB file with an over-long line is rewritten
+// correctly (typo fixed, over-long line byte-identical, size as expected).
+func TestFixFileStreamsLargeFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.txt")
+	var sb strings.Builder
+	sb.WriteString(strings.Repeat("hello world\n", 100000))
+	overlong := strings.Repeat("x", 1500000) + "\n"
+	sb.WriteString(overlong)
+	sb.WriteString("hello wrld\n")
+	original := sb.String()
+	if err := os.WriteFile(path, []byte(original), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	dict := map[string]struct{}{"hello": {}, "world": {}}
+	typos := detectTypos(t, path, dict)
+	if len(typos) != 1 {
+		t.Fatalf("expected 1 typo, got %d", len(typos))
+	}
+
+	res, err := fixFile(path, typos, false)
+	if err != nil {
+		t.Fatalf("fixFile: %v", err)
+	}
+	if res.Fixes != 1 {
+		t.Errorf("expected 1 fix, got %d", res.Fixes)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	// "wrld" -> "world" adds exactly one byte; everything else identical.
+	if len(got) != len(original)+1 {
+		t.Errorf("size = %d, want %d", len(got), len(original)+1)
+	}
+	if !strings.HasSuffix(string(got), "hello world\n") {
+		t.Error("typo at end of file was not fixed")
+	}
+	if !strings.Contains(string(got), overlong) {
+		t.Error("over-long line was not reproduced verbatim")
+	}
+}
+
+// TestFixFileLeavesUnfixableFileUntouched verifies a file with no fixable
+// typo is not rewritten at all (content and mtime unchanged).
+func TestFixFileLeavesUnfixableFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "doc.txt")
+	original := "hello zzzzzzzzzz\n"
+	if err := os.WriteFile(path, []byte(original), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	dict := map[string]struct{}{"hello": {}, "world": {}}
+	typos := detectTypos(t, path, dict)
+	if len(typos) == 0 {
+		t.Fatal("expected an unfixable typo to be detected")
+	}
+
+	res, err := fixFile(path, typos, false)
+	if err != nil {
+		t.Fatalf("fixFile: %v", err)
+	}
+	if res.Fixes != 0 {
+		t.Errorf("expected 0 fixes, got %d", res.Fixes)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Error("file was rewritten despite having no fixable typo")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != original {
+		t.Errorf("content changed: got %q, want %q", string(got), original)
+	}
+}

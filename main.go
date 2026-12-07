@@ -419,12 +419,29 @@ type scanOutcome struct {
 // fix mode rewrites piped input from the same bytes.
 func dispatchScan(ctx context.Context, cfg *Config, path string, dictionary map[string]struct{}, scanOpts scanOptions, errW io.Writer) scanOutcome {
 	if path == "-" {
+		concurrentDict := NewConcurrentDictionary(dictionary)
+		if !cfg.Fix {
+			// Report mode streams stdin straight into the scanner: no
+			// unbounded ReadAll, so a huge pipe stays bounded by the
+			// line reader's 1 MiB cap instead of RAM size.
+			typos, err := checkStdin(os.Stdin, concurrentDict, scanOpts)
+			if err != nil {
+				fmt.Fprintf(errW, "Error processing stdin: %v\n", err)
+				return scanOutcome{fatal: true}
+			}
+			allTypos := CheckResults{}
+			if len(typos) > 0 {
+				allTypos[stdinKey] = typos
+			}
+			return scanOutcome{results: allTypos}
+		}
+		// Fix mode still needs the raw bytes: the scan consumes the
+		// stream, and fixStdin re-reads the same bytes to rewrite them.
 		stdinData, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			fmt.Fprintf(errW, "Error reading stdin: %v\n", err)
 			return scanOutcome{fatal: true}
 		}
-		concurrentDict := NewConcurrentDictionary(dictionary)
 		typos, err := checkStdin(bytes.NewReader(stdinData), concurrentDict, scanOpts)
 		if err != nil {
 			fmt.Fprintf(errW, "Error processing stdin: %v\n", err)

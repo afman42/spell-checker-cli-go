@@ -479,3 +479,31 @@ func TestFixSummaryPrintedWithoutQuiet(t *testing.T) {
 		t.Errorf("expected fix summary on stdout, got %q", outBuf.String())
 	}
 }
+
+// TestRunStdinStreamsLargeInput verifies the stdin report path streams
+// instead of buffering: ~2.4 MB of clean piped text exits 0 without the
+// unbounded ReadAll the old code used. (RSS boundedness itself is checked
+// live with a 500 MB pipe; see the audit report.)
+func TestRunStdinStreamsLargeInput(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	go func() {
+		_, _ = w.Write([]byte(strings.Repeat("hello world\n", 200000)))
+		w.Close()
+	}()
+	origStdin := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = origStdin }()
+
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--dict", dict, "-"}, &outBuf, &errBuf)
+	if code != exitOK {
+		t.Errorf("got exit %d, want %d (out %q, err %q)", code, exitOK, outBuf.String(), errBuf.String())
+	}
+	if !strings.Contains(outBuf.String(), "No typos found.") {
+		t.Errorf("expected clean report, got %q", outBuf.String())
+	}
+}
