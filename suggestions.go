@@ -220,31 +220,51 @@ func osaDistance(aStr, bStr string) int {
 	a := []rune(aStr)
 	b := []rune(bStr)
 	lenA, lenB := len(a), len(b)
+	if lenA == 0 {
+		return lenB
+	}
+	if lenB == 0 {
+		return lenA
+	}
 
-	dp := make([][]int, lenA+1)
-	for i := range dp {
-		dp[i] = make([]int, lenB+1)
-	}
-	for i := 0; i <= lenA; i++ {
-		dp[i][0] = i
-	}
+	// Three rolling rows from levRowPool instead of a full (lenA+1)x(lenB+1)
+	// matrix: the transposition term reads dp[i-2][j-2], so two rows are
+	// not enough. r0 is dp[i-2], r1 is dp[i-1], r2 is the row being
+	// computed; they rotate each iteration, so the per-call heap cost is
+	// zero and the loop touches three cache-hot rows.
+	rowsp := [3]*[]int{levRowPool.Get().(*[]int), levRowPool.Get().(*[]int), levRowPool.Get().(*[]int)}
+	defer func() {
+		for _, rp := range rowsp {
+			*rp = (*rp)[:cap(*rp)]
+			levRowPool.Put(rp)
+		}
+	}()
+	r0 := (*rowsp[0])[:lenB+1]
+	r1 := (*rowsp[1])[:lenB+1]
+	r2 := (*rowsp[2])[:lenB+1]
 	for j := 0; j <= lenB; j++ {
-		dp[0][j] = j
+		r1[j] = j // dp[0][j]
 	}
+	// r0 is dp[-1] on the first iteration and is never read (the
+	// transposition term requires i > 1), so it needs no initialisation.
 
 	for i := 1; i <= lenA; i++ {
+		r2[0] = i
+		ai := a[i-1]
 		for j := 1; j <= lenB; j++ {
 			cost := 0
-			if a[i-1] != b[j-1] {
+			if ai != b[j-1] {
 				cost = 1
 			}
-			dp[i][j] = min(dp[i-1][j]+1, dp[i][j-1]+1, dp[i-1][j-1]+cost)
-			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
-				dp[i][j] = min(dp[i][j], dp[i-2][j-2]+1)
+			v := min(r1[j]+1, r2[j-1]+1, r1[j-1]+cost)
+			if i > 1 && j > 1 && ai == b[j-2] && a[i-2] == b[j-1] {
+				v = min(v, r0[j-2]+1)
 			}
+			r2[j] = v
 		}
+		r0, r1, r2 = r1, r2, r0
 	}
-	return dp[lenA][lenB]
+	return r1[lenB]
 }
 
 // isSubsequence reports whether the runes of a appear, in order, within b.
