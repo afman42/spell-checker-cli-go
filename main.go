@@ -317,6 +317,14 @@ func runWithContext(ctx context.Context, args []string, outW, errW io.Writer) in
 		cfg.Exclude = append(cfg.Exclude, loadSpellignore(path)...)
 	}
 
+	// Validate the merged exclude list once, up front: a single invalid glob
+	// must fail the run (exit 2) instead of silently skipping every file.
+	// The error names the offending pattern (shouldExclude wraps it).
+	if err := validateExcludePatterns(mergeDefaultExcludes(cfg.Exclude)); err != nil {
+		fmt.Fprintf(errW, "Fatal error: %v\n", err)
+		return exitError
+	}
+
 	// Watch mode: stay running and re-check files on change
 	if cfg.Watch {
 		if path == "-" {

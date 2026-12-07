@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,6 +210,94 @@ func TestRunUsageErrors(t *testing.T) {
 	}
 	if code := quietRun(t, "--dict", dict, filepath.Join(t.TempDir(), "missing")); code != exitError {
 		t.Errorf("missing path: got exit %d, want %d", code, exitError)
+	}
+}
+
+// TestRunInvalidExcludePatternExitCode verifies that one malformed --exclude
+// glob fails the run with exit 2 instead of silently skipping every file and
+// exiting 0 with "No typos found" (audit MAJOR, proven live 7 Des 2026).
+func TestRunInvalidExcludePatternExitCode(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	typo := writeTempFile(t, "typo.txt", "hello wrld\n")
+
+	if code := quietRun(t, "--dict", dict, "--exclude", "[invalid", typo); code != exitError {
+		t.Errorf("invalid --exclude on file: got exit %d, want %d", code, exitError)
+	}
+	// Same pattern, directory target: the whole walk used to be skipped.
+	if code := quietRun(t, "--dict", dict, "--exclude", "[invalid", filepath.Dir(typo)); code != exitError {
+		t.Errorf("invalid --exclude on dir: got exit %d, want %d", code, exitError)
+	}
+	// A valid exclude must not change the outcome: the typo is still found.
+	if code := quietRun(t, "--dict", dict, "--exclude", "other.txt", typo); code != exitTypos {
+		t.Errorf("valid --exclude: got exit %d, want %d", code, exitTypos)
+	}
+}
+
+// TestRunInvalidExcludePatternMessage verifies the fail-fast error names the
+// offending pattern so the user can fix it.
+func TestRunInvalidExcludePatternMessage(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	typo := writeTempFile(t, "typo.txt", "hello wrld\n")
+
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--dict", dict, "--exclude", "[invalid", typo}, &outBuf, &errBuf)
+	if code != exitError {
+		t.Fatalf("got exit %d, want %d", code, exitError)
+	}
+	if !strings.Contains(errBuf.String(), "[invalid") {
+		t.Errorf("error should name the invalid pattern, got %q", errBuf.String())
+	}
+}
+
+// TestRunInvalidSpellignorePatternExitCode verifies that one malformed glob
+// in .spellignore fails the run with exit 2, same as an invalid --exclude.
+func TestRunInvalidSpellignorePatternExitCode(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "typo.txt"), []byte("hello wrld\n"), 0644); err != nil {
+		t.Fatalf("write typo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".spellignore"), []byte("[invalid\n"), 0644); err != nil {
+		t.Fatalf("write .spellignore: %v", err)
+	}
+
+	origWd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer os.Chdir(origWd)
+
+	if code := quietRun(t, "--dict", dict, "."); code != exitError {
+		t.Errorf("invalid .spellignore: got exit %d, want %d", code, exitError)
+	}
+}
+
+// TestRunValidSpellignoreStillFindsTypos verifies a valid .spellignore does
+// not disturb detection: the typo is still found (exit 1).
+func TestRunValidSpellignoreStillFindsTypos(t *testing.T) {
+	dict := writeDict(t, "hello", "world")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "typo.txt"), []byte("hello wrld\n"), 0644); err != nil {
+		t.Fatalf("write typo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".spellignore"), []byte("other.txt\n"), 0644); err != nil {
+		t.Fatalf("write .spellignore: %v", err)
+	}
+
+	origWd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer os.Chdir(origWd)
+
+	if code := quietRun(t, "--dict", dict, "."); code != exitTypos {
+		t.Errorf("valid .spellignore: got exit %d, want %d", code, exitTypos)
 	}
 }
 

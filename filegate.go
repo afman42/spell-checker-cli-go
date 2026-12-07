@@ -42,6 +42,23 @@ func mergeDefaultExcludes(patterns []string) []string {
 	merged = append(merged, patterns...)
 	return merged
 }
+
+// validateExcludePatterns checks every exclude pattern for glob syntax
+// errors by running it against a dummy path. It must be called once, up
+// front, on the fully merged exclude list (built-ins + --exclude/config +
+// .spellignore): a single invalid glob used to make collectFiles skip every
+// file and the run exit 0 with "No typos found" — a silent false negative
+// in CI. filepath.Match only errors on syntax (path-independent), so the
+// dummy path cannot produce false positives.
+func validateExcludePatterns(patterns []string) error {
+	for _, pattern := range patterns {
+		if _, err := shouldExclude("dummy.txt", []string{pattern}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func shouldExclude(filePath string, patterns []string) (bool, error) {
 	fileName := filepath.Base(filePath)
 	// Normalize the file path to forward slashes for consistent prefix

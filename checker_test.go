@@ -372,6 +372,41 @@ func TestShouldExcludeInvalidPattern(t *testing.T) {
 	}
 }
 
+// TestValidateExcludePatterns verifies the up-front validation used by run
+// (audit MAJOR): valid globs pass, one malformed glob fails and the error
+// names the offending pattern.
+func TestValidateExcludePatterns(t *testing.T) {
+	cases := []struct {
+		name    string
+		pattern string
+		wantErr bool
+	}{
+		{"plain basename", "generated.go", false},
+		{"slash glob", "third_party/**", false},
+		{"empty pattern is skipped", "", false},
+		{"trailing slash", "build/", false},
+		{"unclosed bracket", "[invalid", true},
+		{"unclosed bracket in slash pattern", "src/[bad", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateExcludePatterns([]string{tc.pattern})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateExcludePatterns(%q) error = %v, wantErr %v", tc.pattern, err, tc.wantErr)
+			}
+			if tc.wantErr && !strings.Contains(err.Error(), tc.pattern) {
+				t.Errorf("error should name the invalid pattern, got %q", err.Error())
+			}
+		})
+	}
+	// A valid list with one bad entry fails on the bad one.
+	if err := validateExcludePatterns([]string{"*.log", "[invalid", "vendor"}); err == nil {
+		t.Error("expected error for list containing a malformed pattern, got nil")
+	} else if !strings.Contains(err.Error(), "[invalid") {
+		t.Errorf("error should name the invalid pattern, got %q", err.Error())
+	}
+}
+
 // TestScanForTyposCRLF ensures carriage returns don't corrupt tokenizing.
 func TestScanForTyposCRLF(t *testing.T) {
 	dict := NewConcurrentDictionary(map[string]struct{}{"hello": {}, "world": {}})
