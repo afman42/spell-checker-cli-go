@@ -347,6 +347,25 @@ func runWithContext(ctx context.Context, args []string, outW, errW io.Writer) in
 		return exitOK
 	}
 
+	// Single-file root: a file the user named explicitly that the gate
+	// skips (binary or excluded) must fail loudly instead of reporting
+	// "No typos found" — otherwise a PDF or an over-broad --exclude looks
+	// clean. Only for a single file root, never for stdin or watch mode
+	// (which requires a directory). Gate errors are left to the scan
+	// itself, which already reports them.
+	if path != "-" && !cfg.Watch {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			if gate, gerr := classifyFile(path, mergeDefaultExcludes(cfg.Exclude)); gerr == nil && gate != fileOK {
+				reason := "excluded"
+				if gate == fileBinary {
+					reason = "binary"
+				}
+				fmt.Fprintf(errW, "Fatal error: file skipped: %s is %s\n", path, reason)
+				return exitError
+			}
+		}
+	}
+
 	scan := dispatchScan(ctx, cfg, path, dictionary, scanOpts, errW)
 	if scan.fatal {
 		return exitError

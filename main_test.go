@@ -507,3 +507,58 @@ func TestRunStdinStreamsLargeInput(t *testing.T) {
 		t.Errorf("expected clean report, got %q", outBuf.String())
 	}
 }
+
+// TestRunSingleSkippedBinaryFile verifies an explicitly-named binary file
+// fails with exit 2 ("file skipped: ... is binary") instead of reporting
+// "No typos found".
+func TestRunSingleSkippedBinaryFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "doc.pdf")
+	if err := os.WriteFile(path, []byte{0x25, 0x50, 0x44, 0x46, 0x00, 0x01, 0x02, 0x03}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{path}, &outBuf, &errBuf)
+	if code != exitError {
+		t.Errorf("got exit %d, want %d (out %q, err %q)", code, exitError, outBuf.String(), errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "file skipped") || !strings.Contains(errBuf.String(), "binary") {
+		t.Errorf("expected 'file skipped ... binary' in stderr, got %q", errBuf.String())
+	}
+}
+
+// TestRunSingleSkippedExcludedFile verifies an explicitly-named file that
+// matches an exclude pattern fails with exit 2 naming the exclusion.
+func TestRunSingleSkippedExcludedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(path, []byte("hello wrld\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{"--exclude", "*.txt", path}, &outBuf, &errBuf)
+	if code != exitError {
+		t.Errorf("got exit %d, want %d (out %q, err %q)", code, exitError, outBuf.String(), errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "file skipped") || !strings.Contains(errBuf.String(), "excluded") {
+		t.Errorf("expected 'file skipped ... excluded' in stderr, got %q", errBuf.String())
+	}
+}
+
+// TestRunSingleSkippedFileDirectoryUnaffected verifies the loud failure is
+// single-file only: a directory whose only file is binary still reports
+// "No typos found" with exit 0, as before.
+func TestRunSingleSkippedFileDirectoryUnaffected(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "doc.pdf"), []byte{0x25, 0x50, 0x44, 0x46, 0x00, 0x01, 0x02, 0x03}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var outBuf, errBuf bytes.Buffer
+	code := runWithContext(context.Background(), []string{dir}, &outBuf, &errBuf)
+	if code != exitOK {
+		t.Errorf("got exit %d, want %d (out %q, err %q)", code, exitOK, outBuf.String(), errBuf.String())
+	}
+	if !strings.Contains(outBuf.String(), "No typos found.") {
+		t.Errorf("expected clean report, got %q", outBuf.String())
+	}
+}
